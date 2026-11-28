@@ -103,3 +103,17 @@ def test_chaine_fbm_leaders():
     js, log2S, _ = log2_structure(L, p)
     zeta = estimer_zeta(js, log2S, 5, 12) - p / 2        # L2 : zeta = zeta_d - p/2
     assert np.allclose(zeta, p * H, atol=0.15)
+
+
+def test_structure_normalisee_par_termes_valides():
+    """Avec des termes exclus (bord), S(j,p) = (1/N_j) sum |v|^p, N_j = nombre de termes valides."""
+    j, a = 6, 0.3
+    v = np.full(2**j, a)
+    ok = np.ones(2**j, bool)
+    ok[:5] = False                                     # 5 termes exclus : N_j = 59
+    v[10] = 0.0                                        # un terme nul, valide : compté dans N_j
+    m = Multiechelle("test", 8, {j: v}, {j: ok})
+    p = np.array([1.0, 2.0])
+    _, log2S, nb = log2_structure(m, p)
+    assert nb[0] == 58
+    assert np.allclose(log2S[0], np.log2(58 / 59) + p * np.log2(a))
