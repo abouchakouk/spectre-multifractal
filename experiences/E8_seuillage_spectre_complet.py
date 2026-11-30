@@ -8,14 +8,15 @@ Sur une échelle où tous les leaders sont non nuls, L~ = L > lambda : L~^p < la
 tous les moments négatifs sont finis.
 
 Modèle : Y_i = X(i/n) + sigma * xi_i, X = fBm (H = 0.3, 0.7) ou W-cascade (m = 0.5, b = 0.025).
-Estimateur, pour chaque réalisation et chaque seuil (universel : sigma sqrt(2 ln n)/sqrt(n) ;
-3sigma : 3 sigma/sqrt(n)) :
+Estimateur, pour chaque réalisation, avec le seuil universel lambda_U = sigma sqrt(2 ln n)/sqrt(n)
+(le seuil 3 sigma, comparé jusqu'au 30 nov. 2026, est abandonné) :
   L~ = leaders des d seuillés ; plage : j2 = plus grande échelle <= 13 où tous les leaders valides
   sont non nuls, j1 = min(6, j2 - 3) (>= 3) ; moins de 3 échelles -> non estimable (NaN, compté) ;
   zeta_hat(p) = - pente de log2 S~_d sur [j1, j2] - p/2, pour p dans toute la grille ;
   D_hat(h) = min_p (1 + p h - zeta_hat(p)) et forme paramétrique.
 Référence « sans seuil » : leaders sur [6, 13] (E2 / E5 en L2), mêmes réalisations.
-Plages : identiques à E7 (mêmes réalisations, même règle) ; voir figures/E7_*_plages.png.
+Équivalence (CR du 30 nov.) : cet estimateur est exactement l'estimateur sans seuil restreint à
+[j1, min(j*, 13)], avec j* = max{j : min_k L_{j,k} > lambda_U}. Figure « plages » : distribution de j2.
 
 Usage :  python experiences/E8_seuillage_spectre_complet.py [--refaire]
 Sorties : resultats/E8_*.npz, figures/E8_*.png
@@ -44,8 +45,8 @@ ONDELETTE = "db3"
 SIGMAS = (0.0, 0.01, 0.1, 1.0)
 ECHELLES = list(range(3, 15))
 J1, J2 = 6, 13                       # plage de la référence sans seuil
-METHODES = ("sans seuil", "universel", "3sigma")
-COULEURS = {"sans seuil": "#8a8a8a", "universel": "#1baf7a", "3sigma": "#2a78d6"}
+METHODES = ("sans seuil", "universel")
+COULEURS = {"sans seuil": "#8a8a8a", "universel": "#1baf7a"}
 M_CASC, B_CASC = 0.5, 0.025
 MODELES = {
     "fBm_H0.3": dict(graine=20261124, H=0.3, P=np.round(np.arange(-5, 5.0001, 0.25), 2)),
@@ -113,8 +114,8 @@ def fig_log2S_sur_p(tous, nom):
     sur les réalisations où TOUS les leaders y sont non nuls (échelle tracée si c'est le cas pour au
     moins la moitié des réalisations) ; cible de pente -(zeta(p)/p + 1/2) placée sur sigma = 0."""
     P = MODELES[nom]["P"]
-    p_choisis = (-3, 3) if MODELES[nom]["H"] is not None else (-6, 6)
-    cols = [(m, v) for m in (1, 2) for v in p_choisis]
+    p_choisis = (-3, -1, 1, 3) if MODELES[nom]["H"] is not None else (-6, -2, 2, 6)
+    cols = [(m, v) for m in range(1, len(METHODES)) for v in p_choisis]
     js = tous[0]["js"]
     sel = (js >= J1) & (js <= J2)
     fig, axes = plt.subplots(len(tous), len(cols), figsize=(15, 3.1 * len(tous)), sharex=True)
@@ -152,10 +153,11 @@ def fig_boites(tous, nom):
     for a, v in enumerate(p_choisis):
         ax = axes[a]
         b = int(np.argmin(np.abs(P - v)))
-        for m, dx in zip(range(3), (-0.25, 0.0, 0.25)):
+        decal = np.linspace(-0.18, 0.18, len(METHODES))
+        for m, dx in zip(range(len(METHODES)), decal):
             err = [res["zeta"][:, m, b] - zeta_vrai(nom, v) for res in tous]
             err = [e[np.isfinite(e)] if np.any(np.isfinite(e)) else np.array([np.nan]) for e in err]
-            bp = ax.boxplot(err, positions=x + dx, widths=0.22, patch_artist=True,
+            bp = ax.boxplot(err, positions=x + dx, widths=0.3, patch_artist=True,
                             flierprops=dict(markersize=2, alpha=0.4))
             for box in bp["boxes"]:
                 box.set_facecolor(COULEURS[METHODES[m]]); box.set_alpha(0.6)
@@ -164,7 +166,23 @@ def fig_boites(tous, nom):
         ax.set_xlabel(r"$\sigma$"); ax.set_title(rf"$p={v}$"); ax.grid(alpha=0.3, axis="y")
     axes[0].set_ylabel(r"$\hat\zeta(p)-\zeta(p)$")
     axes[0].legend([plt.Rectangle((0, 0), 1, 1, fc=COULEURS[k], alpha=0.6) for k in METHODES], METHODES, fontsize=8)
-    fig.suptitle(rf"E8 — {nom} : erreur sur $\zeta$, $p<0$ et $p>0$ (non estimables exclues ; plages : figures E7)")
+    fig.suptitle(rf"E8 — {nom} : erreur sur $\zeta$, $p<0$ et $p>0$ (non estimables exclues ; plages : figure « plages »)")
+    return fig
+
+
+def fig_plages(tous, nom):
+    """Distribution de j2 (dernière échelle sans leader nul) et proportion de réalisations non estimables."""
+    fig, axes = plt.subplots(1, len(tous), figsize=(4 * len(tous), 3.6), sharey=True)
+    bins = np.arange(2.5, 14.5, 1)
+    for ax, res in zip(axes, tous):
+        for m in range(1, len(METHODES)):
+            j2 = res["plage"][:, m, 1]
+            ax.hist(j2[j2 > 0], bins=bins, color=COULEURS[METHODES[m]], alpha=0.6,
+                    label=f"{METHODES[m]} (non estimable : {100 * np.mean(j2 < 0):.0f} %)")
+        ax.set_title(rf"$\sigma={float(res['sigma']):g}$"); ax.set_xlabel(r"$j_2$"); ax.grid(alpha=0.3)
+        ax.legend(fontsize=7)
+    axes[0].set_ylabel("nombre de réalisations")
+    fig.suptitle(rf"E8 — {nom} : plage choisie par les données ($j_2$ = dernière échelle sans leader nul), $R={R}$")
     return fig
 
 
@@ -181,9 +199,10 @@ def fig_spectre_min(tous, nom):
     P = MODELES[nom]["P"]
     ref = MODELES[nom]["H"] if MODELES[nom]["H"] is not None else M_CASC
     h = np.linspace(ref - 1.2, ref + 0.6, 361)
-    fig, axes = plt.subplots(3, len(tous), figsize=(4 * len(tous), 9), sharex=True, sharey=True)
+    nm = len(METHODES)
+    fig, axes = plt.subplots(nm, len(tous), figsize=(4 * len(tous), 3 * nm), sharex=True, sharey=True)
     for i, res in enumerate(tous):
-        for m in range(3):
+        for m in range(nm):
             ax = axes[m, i]
             Z = res["zeta"][:, m]
             ok = np.all(np.isfinite(Z), axis=1)
@@ -197,7 +216,7 @@ def fig_spectre_min(tous, nom):
             ax.text(0.02, 0.04, f"estimables : {100 * ok.mean():.0f} %", transform=ax.transAxes, fontsize=7)
             if m == 0: ax.set_title(rf"$\sigma={float(res['sigma']):g}$")
             if i == 0: ax.set_ylabel(f"{METHODES[m]}\n" + r"$\hat D(h)$")
-            if m == 2: ax.set_xlabel(r"$h$")
+            if m == nm - 1: ax.set_xlabel(r"$h$")
     axes[0, 0].set_ylim(-1, 1.1); axes[0, 0].set_xlim(h[0], h[-1])
     fig.suptitle(rf"E8 — {nom} : spectre $\min_p$, $p\in[{P.min():g},{P.max():g}]$, médiane et bande 5–95 % (tirets : théorie sur la grille)")
     return fig
@@ -208,9 +227,10 @@ def fig_spectre_param(tous, nom):
     P = MODELES[nom]["P"]
     H = MODELES[nom]["H"]
     ref = H if H is not None else M_CASC
-    fig, axes = plt.subplots(3, len(tous), figsize=(4 * len(tous), 9), sharex=True, sharey=True)
+    nm = len(METHODES)
+    fig, axes = plt.subplots(nm, len(tous), figsize=(4 * len(tous), 3 * nm), sharex=True, sharey=True)
     for i, res in enumerate(tous):
-        for m in range(3):
+        for m in range(nm):
             ax = axes[m, i]
             Z = res["zeta"][:, m]
             ok = np.all(np.isfinite(Z), axis=1)
@@ -229,9 +249,9 @@ def fig_spectre_param(tous, nom):
             ax.grid(alpha=0.3)
             if m == 0: ax.set_title(rf"$\sigma={float(res['sigma']):g}$")
             if i == 0: ax.set_ylabel(f"{METHODES[m]}\n" + r"$\hat D$")
-            if m == 2: ax.set_xlabel(r"$h$")
+            if m == nm - 1: ax.set_xlabel(r"$h$")
     axes[0, 0].set_xlim(ref - 0.9, ref + 0.6); axes[0, 0].set_ylim(-0.2, 1.1)
-    axes[2, 0].legend(loc="lower left", fontsize=7)
+    axes[nm - 1, 0].legend(loc="lower left", fontsize=7)
     fig.suptitle(rf"E8 — {nom} : spectre, forme paramétrique, $p\in[{P.min():g},{P.max():g}]$, $R={R}$")
     return fig
 
@@ -263,7 +283,7 @@ if __name__ == "__main__":
     for nom in MODELES:
         tous = [charger_ou_simuler(nom, s, refaire) for s in SIGMAS]
         resume(tous, nom)
-        for fnom, f in [("log2S_sur_p", fig_log2S_sur_p), ("boites", fig_boites),
+        for fnom, f in [("plages", fig_plages), ("log2S_sur_p", fig_log2S_sur_p), ("boites", fig_boites),
                         ("spectre_min", fig_spectre_min), ("spectre_param", fig_spectre_param)]:
             fig = f(tous, nom)
             fig.tight_layout()
