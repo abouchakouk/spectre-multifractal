@@ -13,7 +13,7 @@ Estimateur, pour chaque réalisation, avec le seuil universel lambda_U = sigma s
   L~ = leaders des d seuillés ; plage : j2 = plus grande échelle <= 13 où tous les leaders valides
   sont non nuls, j1 = min(6, j2 - 3) (>= 3) ; moins de 3 échelles -> non estimable (NaN, compté) ;
   zeta_hat(p) = - pente de log2 S~_d sur [j1, j2] - p/2, pour p dans toute la grille ;
-  D_hat(h) = min_p (1 + p h - zeta_hat(p)) et forme paramétrique.
+  spectre de la MÉDIANE des zeta_hat_i (CR du 30 nov.) : forme de Legendre et forme paramétrique.
 Référence « sans seuil » : leaders sur [6, 13] (E2 / E5 en L2), mêmes réalisations.
 Équivalence (CR du 30 nov.) : cet estimateur est exactement l'estimateur sans seuil restreint à
 [j1, min(j*, 13)], avec j* = max{j : min_k L_{j,k} > lambda_U}. Figure « plages » : distribution de j2.
@@ -194,65 +194,92 @@ def _theorie(nom, h):
     return 1 - P.max() * np.abs(h - H)          # monofractal vu sur la grille finie : tente
 
 
-def fig_spectre_min(tous, nom):
-    """D_hat(h) = min_p (1 + p h - zeta_hat(p)) sur toute la grille. Lignes : méthodes ; colonnes : sigma."""
+def _tracer_theorie(ax, nom):
+    """Théorie : point (H, 1) pour le fBm, parabole de la cascade sur son support."""
+    H = MODELES[nom]["H"]
+    if H is None:
+        ht = np.linspace(M_CASC - np.sqrt(2 * B_CASC), M_CASC + np.sqrt(2 * B_CASC), 200)
+        ax.plot(ht, wcascade.spectre_theorique(ht, M_CASC, B_CASC), "k--", lw=1, label="théorie")
+    else:
+        ax.plot([H], [1], "k*", ms=9, label=r"théorie $(H,1)$")
+
+
+def fig_spectre_legendre(tous, nom, n_indiv=40):
+    """Spectre de la médiane, forme de Legendre : L[Med_i zeta_hat_i](h) = min_p (1 + p h - Med zeta_hat(p)).
+    Trait plein : zone h in [h_hat(p_max), h_hat(p_min)] atteinte par un p de la grille ;
+    pointillés : prolongement par la grille (droites de pentes ±p_max, sans contenu de données).
+    Vert pâle : Legendre de n_indiv réalisations. Lignes : méthodes ; colonnes : sigma."""
     P = MODELES[nom]["P"]
     ref = MODELES[nom]["H"] if MODELES[nom]["H"] is not None else M_CASC
-    h = np.linspace(ref - 1.2, ref + 0.6, 361)
+    h = np.linspace(ref - 0.7, ref + 0.7, 561)
     nm = len(METHODES)
-    fig, axes = plt.subplots(nm, len(tous), figsize=(4 * len(tous), 3 * nm), sharex=True, sharey=True)
+    fig, axes = plt.subplots(nm, len(tous), figsize=(4 * len(tous), 3.3 * nm), sharex=True, sharey=True)
     for i, res in enumerate(tous):
         for m in range(nm):
             ax = axes[m, i]
             Z = res["zeta"][:, m]
             ok = np.all(np.isfinite(Z), axis=1)
             if ok.any():
-                D = np.array([legendre(P, zr, h) for zr in Z[ok]])
-                lo, med, hi = np.percentile(D, [5, 50, 95], axis=0)
-                ax.fill_between(h, lo, hi, color=COULEURS[METHODES[m]], alpha=0.25, lw=0)
-                ax.plot(h, med, color=COULEURS[METHODES[m]], lw=2)
-            ax.plot(h, _theorie(nom, h), "k--", lw=1)
-            ax.grid(alpha=0.3)
+                for zr in Z[ok][:n_indiv]:
+                    ax.plot(h, legendre(P, zr, h), color=COULEURS[METHODES[m]], lw=0.6, alpha=0.18)
+                zmed = np.median(Z[ok], axis=0)
+                D = legendre(P, zmed, h)
+                hp, _ = legendre_parametrique(P, zmed)
+                dedans = (h >= hp.min()) & (h <= hp.max())
+                ax.plot(h, np.where(dedans, D, np.nan), "k", lw=2, label=r"$\mathcal{L}[\mathrm{Med}\,\hat\zeta]$")
+                ax.plot(h, np.where(dedans, np.nan, D), "k:", lw=1.5, label="prolongement par la grille")
+            _tracer_theorie(ax, nom)
             ax.text(0.02, 0.04, f"estimables : {100 * ok.mean():.0f} %", transform=ax.transAxes, fontsize=7)
+            ax.grid(alpha=0.3)
             if m == 0: ax.set_title(rf"$\sigma={float(res['sigma']):g}$")
             if i == 0: ax.set_ylabel(f"{METHODES[m]}\n" + r"$\hat D(h)$")
             if m == nm - 1: ax.set_xlabel(r"$h$")
-    axes[0, 0].set_ylim(-1, 1.1); axes[0, 0].set_xlim(h[0], h[-1])
-    fig.suptitle(rf"E8 — {nom} : spectre $\min_p$, $p\in[{P.min():g},{P.max():g}]$, médiane et bande 5–95 % (tirets : théorie sur la grille)")
+    axes[0, 0].set_ylim(-0.3, 1.1); axes[0, 0].set_xlim(h[0], h[-1])
+    axes[nm - 1, 0].legend(loc="lower center", fontsize=7)
+    fig.suptitle(rf"E8 — {nom} : spectre de la médiane des $\hat\zeta_i$, forme de Legendre, $p\in[{P.min():g},{P.max():g}]$, $R={R}$"
+                 f" (vert pâle : {n_indiv} réalisations)")
     return fig
 
 
-def fig_spectre_param(tous, nom):
-    """Forme paramétrique (zeta_hat'(p), 1 + p zeta_hat'(p) - zeta_hat(p)). Lignes : méthodes ; colonnes : sigma."""
+def fig_spectre_param(tous, nom, n_indiv=40):
+    """Spectre de la médiane, forme paramétrique p -> (zeta'(p), 1 + p zeta'(p) - zeta(p)) de Med_i zeta_hat_i (noir).
+    Croix rouges : à p fixé, médiane et écarts interquartiles de (h_hat_i(p), D_hat_i(p)) sur les réalisations
+    (comparaison à p égal : on ne mélange pas des points de p différents).
+    Vert pâle : n_indiv réalisations. Lignes : méthodes ; colonnes : sigma."""
     P = MODELES[nom]["P"]
     H = MODELES[nom]["H"]
     ref = H if H is not None else M_CASC
+    marques = (-4, -2, -1, 0, 1, 2, 4) if H is not None else (-6, -2, -1, 0, 1, 2, 6)
     nm = len(METHODES)
-    fig, axes = plt.subplots(nm, len(tous), figsize=(4 * len(tous), 3 * nm), sharex=True, sharey=True)
+    fig, axes = plt.subplots(nm, len(tous), figsize=(4 * len(tous), 3.3 * nm), sharex=True, sharey=True)
     for i, res in enumerate(tous):
         for m in range(nm):
             ax = axes[m, i]
             Z = res["zeta"][:, m]
             ok = np.all(np.isfinite(Z), axis=1)
-            for zr in Z[ok][::4]:
-                hp, Dp = legendre_parametrique(P, zr)
-                ax.plot(hp, Dp, ".", color=COULEURS[METHODES[m]], ms=2, alpha=0.12)
             if ok.any():
-                hp, Dp = legendre_parametrique(P, np.median(Z[ok], axis=0))
-                ax.plot(hp[P < 0], Dp[P < 0], "v", color="k", ms=3, label=r"médiane, $p<0$")
-                ax.plot(hp[P > 0], Dp[P > 0], "^", color="0.5", ms=3, label=r"médiane, $p>0$")
-            if H is None:
-                hh = np.linspace(M_CASC - np.sqrt(2 * B_CASC), M_CASC + np.sqrt(2 * B_CASC), 200)
-                ax.plot(hh, wcascade.spectre_theorique(hh, M_CASC, B_CASC), "k--", lw=1)
-            else:
-                ax.plot([H], [1], "k*", ms=8)
+                for zr in Z[ok][:n_indiv]:
+                    hp, Dp = legendre_parametrique(P, zr)
+                    ax.plot(hp, Dp, color=COULEURS[METHODES[m]], lw=0.6, alpha=0.18)
+                hm, Dm = legendre_parametrique(P, np.median(Z[ok], axis=0))
+                ax.plot(hm, Dm, "k", lw=2, label=r"paramétrique de $\mathrm{Med}\,\hat\zeta$")
+                HD = np.array([legendre_parametrique(P, zr) for zr in Z[ok]])     # (R_ok, 2, nP)
+                for v in marques:
+                    b = int(np.argmin(np.abs(P - v)))
+                    hq = np.percentile(HD[:, 0, b], [25, 50, 75])
+                    Dq = np.percentile(HD[:, 1, b], [25, 50, 75])
+                    ax.errorbar(hq[1], Dq[1], xerr=[[hq[1] - hq[0]], [hq[2] - hq[1]]],
+                                yerr=[[Dq[1] - Dq[0]], [Dq[2] - Dq[1]]], fmt="o", color="#d9534f", ms=3.5, capsize=2, lw=1)
+                    ax.annotate(f"{v:g}", (hq[1], Dq[1]), textcoords="offset points", xytext=(3, -9), fontsize=6.5, color="#d9534f")
+            _tracer_theorie(ax, nom)
             ax.grid(alpha=0.3)
             if m == 0: ax.set_title(rf"$\sigma={float(res['sigma']):g}$")
             if i == 0: ax.set_ylabel(f"{METHODES[m]}\n" + r"$\hat D$")
             if m == nm - 1: ax.set_xlabel(r"$h$")
-    axes[0, 0].set_xlim(ref - 0.9, ref + 0.6); axes[0, 0].set_ylim(-0.2, 1.1)
-    axes[nm - 1, 0].legend(loc="lower left", fontsize=7)
-    fig.suptitle(rf"E8 — {nom} : spectre, forme paramétrique, $p\in[{P.min():g},{P.max():g}]$, $R={R}$")
+    axes[0, 0].set_xlim(ref - 0.7, ref + 0.7); axes[0, 0].set_ylim(-0.3, 1.1)
+    axes[nm - 1, 0].legend(loc="lower center", fontsize=7)
+    fig.suptitle(rf"E8 — {nom} : spectre de la médiane, forme paramétrique ; croix rouges : médiane et écarts interquartiles à $p$ fixé"
+                 f" (valeur de p indiquée), $R={R}$")
     return fig
 
 
@@ -284,7 +311,7 @@ if __name__ == "__main__":
         tous = [charger_ou_simuler(nom, s, refaire) for s in SIGMAS]
         resume(tous, nom)
         for fnom, f in [("plages", fig_plages), ("log2S_sur_p", fig_log2S_sur_p), ("boites", fig_boites),
-                        ("spectre_min", fig_spectre_min), ("spectre_param", fig_spectre_param)]:
+                        ("spectre_legendre", fig_spectre_legendre), ("spectre_param", fig_spectre_param)]:
             fig = f(tous, nom)
             fig.tight_layout()
             fig.savefig(DOSSIER_FIG / f"E8_{nom}_{fnom}.png", dpi=120)
